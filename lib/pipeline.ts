@@ -9,9 +9,29 @@ import { send } from "./send";
 import { creatorEmail, escalationEmail, fileProblemsEmail, type InvCtx } from "./templates";
 import { allFinal, buildSummaries } from "./summary";
 import { fallbackManager, timing } from "./config";
+import { istIso } from "./time";
 import { isFinal, type Action, type Event, type InvState, type Status } from "./types";
 
 type InvRow = typeof schema.invitations.$inferSelect;
+
+/** Runs fn over items with at most `limit` in flight, starting nothing new after `deadline` (ms epoch). */
+async function forEachLimited<T>(items: T[], limit: number, deadline: number, fn: (x: T) => Promise<void>): Promise<T[]> {
+  const skipped: T[] = [];
+  let i = 0;
+  const worker = async () => {
+    while (i < items.length) {
+      const x = items[i++];
+      if (Date.now() > deadline) { skipped.push(x); continue; }
+      await fn(x);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return skipped;
+}
+
+/** Offers go out 4 at a time. Anything not started within this budget stays QUEUED and the next /api/tick sends it. */
+export const OFFER_CONCURRENCY = 4;
+export const UPLOAD_SEND_BUDGET_MS = 40_000;
 
 const stateOf = (r: InvRow, uploadedAt: Date): InvState => ({
   status: r.status as Status, offer: r.offer, confirmedFee: r.confirmedFee, counterSent: r.counterSent,
@@ -129,7 +149,16 @@ export async function uploadRoster(bytes: Uint8Array, filename: string | null): 
     return rows;
   });
 
-  for (const r of ids) if (r.status === "QUEUED") await applyEvent(r.id, { type: "start", now: Date.now() });
+  // Offers in parallel (R14 time budget): never let the upload request run into the 60 s function limit.
+  const queued = ids.filter((r) => r.status === "QUEUED");
+  const left = await forEachLimited(queued, OFFER_CONCURRENCY, Date.now() + UPLOAD_SEND_BUDGET_MS, async (r) => {
+    try {
+      await applyEvent(r.id, { type: "start", now: Date.now() });
+    } catch (e) {
+      await event(d, batchId, r.id, "warning", `Offer not sent yet (${e instanceof Error ? e.message : String(e)}); the next tick will retry.`);
+    }
+  });
+  if (left.length) await event(d, batchId, null, "warning", `${left.length} offer(s) left QUEUED to stay within the time limit; the next tick sends them.`);
   await maybeSendSummary(batchId);
   const inv = await d.select({ invite_id: schema.invitations.inviteId, status: schema.invitations.status })
     .from(schema.invitations).where(eq(schema.invitations.batchId, batchId)).orderBy(asc(schema.invitations.rowNumber));
@@ -222,20 +251,28 @@ export async function maybeSendSummary(batchId: string): Promise<boolean> {
 
 // ---------- Timers (R8, R17)
 
-export async function tickBatch(batchId: string) {
+export async function tickBatch(batchId: string, deadline = Infinity) {
   const d = db();
   const working = await d.select({ id: schema.invitations.id }).from(schema.invitations)
     .where(and(eq(schema.invitations.batchId, batchId), inArray(schema.invitations.status, ["QUEUED", "OFFER_SENT", "AWAITING_CLARIFICATION", "COUNTER_SENT"])));
   const t = timing();
-  for (const w of working) await applyEvent(w.id, { type: "tick", now: Date.now(), timing: t });
+  let checked = 0;
+  for (const w of working) {
+    if (Date.now() > deadline) break; // R14: the rest wait for the next tick
+    await applyEvent(w.id, { type: "tick", now: Date.now(), timing: t });
+    checked++;
+  }
   const summary = await maybeSendSummary(batchId);
-  return { batchId, checked: working.length, summary };
+  return { batchId, checked, pending: working.length - checked, summary };
 }
 
-export async function tickAll() {
+export async function tickAll(deadline = Infinity) {
   const active = await db().select({ id: schema.batches.id }).from(schema.batches).where(eq(schema.batches.status, "ACTIVE"));
   const out = [];
-  for (const b of active) out.push(await tickBatch(b.id));
+  for (const b of active) {
+    if (Date.now() > deadline) break;
+    out.push(await tickBatch(b.id, deadline));
+  }
   return out;
 }
 
@@ -256,27 +293,48 @@ export async function advanceTime(batchId: string, minutes: number) {
 
 export async function getBatch(batchId: string) {
   const d = db();
-  const [batch] = await d.select().from(schema.batches).where(eq(schema.batches.id, batchId));
+  // Four independent reads in parallel: one round trip instead of four.
+  const [[batch], invs, events, emails] = await Promise.all([
+    d.select().from(schema.batches).where(eq(schema.batches.id, batchId)),
+    d.select().from(schema.invitations).where(eq(schema.invitations.batchId, batchId)).orderBy(asc(schema.invitations.rowNumber)),
+    d.select().from(schema.events).where(eq(schema.events.batchId, batchId)).orderBy(asc(schema.events.id)),
+    d.select().from(schema.outbound).where(eq(schema.outbound.batchId, batchId)).orderBy(asc(schema.outbound.id)),
+  ]);
   if (!batch) return null;
-  const invs = await d.select().from(schema.invitations).where(eq(schema.invitations.batchId, batchId)).orderBy(asc(schema.invitations.rowNumber));
-  const events = await d.select().from(schema.events).where(eq(schema.events.batchId, batchId)).orderBy(asc(schema.events.id));
-  const emails = await d.select().from(schema.outbound).where(eq(schema.outbound.batchId, batchId)).orderBy(asc(schema.outbound.id));
   return {
-    batch_id: batch.id, status: batch.status, filename: batch.filename, uploaded_at: batch.uploadedAt, errors: batch.errors,
-    summary_sent_at: batch.summarySentAt,
+    batch_id: batch.id, status: batch.status, filename: batch.filename, uploaded_at: istIso(batch.uploadedAt), errors: batch.errors,
+    summary_sent_at: istIso(batch.summarySentAt),
     invitations: invs.map((r) => ({
       invite_id: r.inviteId, row: r.rowNumber, creator_id: r.creatorId, creator_name: r.creatorName, creator_email: r.creatorEmail,
       campaign: r.campaign, deliverables: r.deliverables, post_deadline: r.postDeadline, manager_email: r.managerEmail,
       standard_fee: r.standardFee, max_fee: r.maxFee, status: r.status, offer: r.offer,
       fee: r.status === "CONFIRMED" ? r.confirmedFee : null, counter_sent: r.counterSent, unclear_count: r.unclearCount,
-      reminder_sent: r.reminderSent, opted_out: r.optedOut, last_outbound_at: r.lastOutboundAt,
+      reminder_sent: r.reminderSent, opted_out: r.optedOut, last_outbound_at: istIso(r.lastOutboundAt),
     })),
-    timeline: events.map((e) => ({ at: e.createdAt, invitation: invs.find((i) => i.id === e.invitationId)?.inviteId ?? null, type: e.type, message: e.message, data: e.data })),
-    emails: emails.map((e) => ({ at: e.createdAt, invitation: invs.find((i) => i.id === e.invitationId)?.inviteId ?? null, to: e.toAddr, subject: e.subject, body: e.body, kind: e.kind, result: e.result, detail: e.detail })),
+    timeline: events.map((e) => ({ at: istIso(e.createdAt)!, invitation: invs.find((i) => i.id === e.invitationId)?.inviteId ?? null, type: e.type, message: e.message, data: e.data })),
+    emails: emails.map((e) => ({ at: istIso(e.createdAt)!, invitation: invs.find((i) => i.id === e.invitationId)?.inviteId ?? null, to: e.toAddr, subject: e.subject, body: e.body, kind: e.kind, result: e.result, detail: e.detail })),
   };
 }
 
 export async function listBatches(limit = 20) {
-  return db().select({ batch_id: schema.batches.id, status: schema.batches.status, filename: schema.batches.filename, uploaded_at: schema.batches.uploadedAt, summary_sent_at: schema.batches.summarySentAt })
+  const rows = await db().select({ batch_id: schema.batches.id, status: schema.batches.status, filename: schema.batches.filename, uploaded_at: schema.batches.uploadedAt, summary_sent_at: schema.batches.summarySentAt })
     .from(schema.batches).orderBy(desc(schema.batches.createdAt)).limit(limit);
+  return rows.map((r) => ({ ...r, uploaded_at: istIso(r.uploaded_at), summary_sent_at: istIso(r.summary_sent_at) }));
+}
+
+export type FullBatch = NonNullable<Awaited<ReturnType<typeof getBatch>>>;
+
+const maskEmails = (s: string) => s.replace(/([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, "$1***@$2");
+
+/**
+ * What anyone may see without ADMIN_KEY: batch status and, per invitation, only invite ID, status and
+ * confirmed fee. No names, email addresses, email bodies, timeline or fee limits.
+ */
+export function publicBatch(b: FullBatch) {
+  return {
+    batch_id: b.batch_id, status: b.status, uploaded_at: b.uploaded_at, summary_sent_at: b.summary_sent_at,
+    errors: (b.errors as RosterError[]).map((e) => ({ ...e, message: maskEmails(e.message) })),
+    invitations: b.invitations.map((i) => ({ invite_id: i.invite_id, row: i.row, status: i.status, fee: i.fee })),
+    redacted: true as const,
+  };
 }

@@ -1,6 +1,6 @@
 // R13: the one function all outgoing mail goes through.
-import { and, eq, gte, sql } from "drizzle-orm";
-import { schema, type Tx } from "./db";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { db, schema, type Tx } from "./db";
 import { checkOutgoing, type Outgoing } from "./guard";
 import { sendMail } from "./mailer";
 import { dailyCap, envEmailMode } from "./config";
@@ -19,6 +19,23 @@ function istDayStart(now = new Date()): Date {
   const ist = new Date(now.getTime() + 5.5 * 3600_000);
   ist.setUTCHours(0, 0, 0, 0);
   return new Date(ist.getTime() - 5.5 * 3600_000);
+}
+
+/**
+ * R18 daily cap, safe under parallel sends: under a short advisory lock, count today's sent + in-flight
+ * emails and, if below the cap, record this one as "sending" (its own small transaction, committed at once).
+ * Returns the reserved row id, or null when the cap is reached.
+ */
+async function reserveDailySlot(msg: Outgoing, subject: string, meta: SendMeta): Promise<number | null> {
+  return db().transaction(async (t) => {
+    await t.execute(sql`select pg_advisory_xact_lock(727274)`);
+    const [r] = await t.select({ n: sql<number>`count(*)::int` }).from(schema.outbound)
+      .where(and(inArray(schema.outbound.result, ["sent", "sending"]), gte(schema.outbound.createdAt, istDayStart())));
+    if (r.n >= dailyCap()) return null;
+    const [row] = await t.insert(schema.outbound).values({ toAddr: msg.to, subject, body: msg.body, kind: meta.kind, result: "sending", detail: null })
+      .returning({ id: schema.outbound.id });
+    return row.id;
+  });
 }
 
 export async function sentToday(tx: Tx): Promise<number> {
@@ -51,7 +68,13 @@ export async function send(tx: Tx, msg: Outgoing, meta: SendMeta): Promise<SendR
     return { result: "blocked", code: g.code, reason: g.reason };
   }
 
-  if ((await sentToday(tx)) >= dailyCap()) {
+  if (getEmailMode() === "dry") {
+    await log("dry", null, g.subject);
+    return { result: "dry" };
+  }
+
+  const slot = await reserveDailySlot(msg, g.subject, meta);
+  if (slot === null) {
     await log("capped", `daily cap ${dailyCap()} reached`, g.subject);
     await tx.insert(schema.events).values({
       batchId: meta.batchId, invitationId: meta.invitationId, type: "send_capped",
@@ -60,18 +83,15 @@ export async function send(tx: Tx, msg: Outgoing, meta: SendMeta): Promise<SendR
     return { result: "capped", reason: "daily cap reached" };
   }
 
-  if (getEmailMode() === "dry") {
-    await log("dry", null, g.subject);
-    return { result: "dry" };
-  }
-
+  const finish = (result: "sent" | "failed", detail: string) => tx.update(schema.outbound)
+    .set({ result, detail, batchId: meta.batchId, invitationId: meta.invitationId }).where(eq(schema.outbound.id, slot));
   try {
     const r = await transport({ to: msg.to, subject: g.subject, text: msg.body });
-    await log("sent", r.messageId, g.subject);
+    await finish("sent", r.messageId);
     return { result: "sent" };
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
-    await log("failed", reason, g.subject);
+    await finish("failed", reason);
     await tx.insert(schema.events).values({
       batchId: meta.batchId, invitationId: meta.invitationId, type: "send_failed",
       message: `Sending "${g.subject}" to ${msg.to} failed: ${reason}`,

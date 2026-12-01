@@ -7,7 +7,8 @@ import { processReply } from "./pipeline";
 
 export type PollResult = { ok: boolean; scanned: number; processed: number; skipped: number; error?: string };
 
-export async function pollInbox(): Promise<PollResult> {
+/** Stops processing new messages after `deadline`; anything left is picked up by the next tick (R14). */
+export async function pollInbox(deadline = Infinity): Promise<PollResult> {
   const user = process.env.GMAIL_USER;
   const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
   if (!user || !pass) return { ok: false, scanned: 0, processed: 0, skipped: 0, error: "GMAIL_USER / GMAIL_APP_PASSWORD not set" };
@@ -29,6 +30,7 @@ export async function pollInbox(): Promise<PollResult> {
       const seen = new Set(ids.length ? (await db().select({ id: schema.inbound.messageId }).from(schema.inbound).where(inArray(schema.inbound.messageId, ids))).map((r) => r.id) : []);
 
       for (const m of msgs) {
+        if (Date.now() > deadline) break;
         const messageId = m.envelope?.messageId;
         const from = m.envelope?.from?.[0]?.address?.toLowerCase();
         if (!messageId || !from || !m.source || seen.has(messageId)) { skipped++; continue; }

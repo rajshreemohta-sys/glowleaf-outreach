@@ -8,14 +8,19 @@ type Inv = {
 };
 type TL = { at: string; invitation: string | null; type: string; message: string; data: unknown };
 type Mail = { at: string; invitation: string | null; to: string; subject: string; body: string; kind: string; result: string; detail: string | null };
-type Batch = { batch_id: string; status: string; filename: string | null; uploaded_at: string; errors: RosterError[]; summary_sent_at: string | null; invitations: Inv[]; timeline: TL[]; emails: Mail[] };
+// Without ADMIN_KEY the API returns only invite_id/status/fee per invitation (redacted: true) and no timeline or emails.
+type Batch = { batch_id: string; status: string; filename?: string | null; uploaded_at: string; errors: RosterError[]; summary_sent_at: string | null; invitations: Inv[]; timeline?: TL[]; emails?: Mail[]; redacted?: boolean };
 type Settings = { email_mode: "live" | "dry"; reminder_after_min: number; no_response_after_min: number; hard_cap_min: number; time_scale: number; fast_forward_enabled: boolean; admin: boolean };
-type BatchRow = { batch_id: string; status: string; filename: string | null; uploaded_at: string };
+type BatchRow = { batch_id: string; status: string; filename?: string | null; uploaded_at: string };
 
 const STATUSES = ["OFFER_SENT", "AWAITING_CLARIFICATION", "COUNTER_SENT", "CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
 const label = (s: string) => s.replace(/_/g, " ");
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
-const time = (s: string) => new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+// Every time on the page is shown in IST, whatever the viewer's own time zone is.
+const IST: Intl.DateTimeFormatOptions = { timeZone: "Asia/Kolkata", hour12: false };
+const time = (s: string) => `${new Date(s).toLocaleTimeString("en-IN", { ...IST, hour: "2-digit", minute: "2-digit", second: "2-digit" })} IST`;
+const dateTime = (s: string) => `${new Date(s).toLocaleString("en-IN", { ...IST, day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} IST`;
+const POLL_MS = 15_000;
 const ls = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } } };
 
 async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
@@ -97,20 +102,38 @@ export default function Dashboard({ view, initial }: { view: "home" | "lineup"; 
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  const keyHeaders = useMemo((): Record<string, string> => (adminKey ? { "x-admin-key": adminKey } : {}), [adminKey]);
+
+  // Settings come from the server render; re-check only when an admin key is present (to learn admin: true).
+  useEffect(() => {
+    if (!adminKey) return;
+    api<Settings>("/api/settings", { headers: keyHeaders }).then((s) => { if (s.status === 200) setSettings(s.body); });
+  }, [adminKey, keyHeaders]);
+
+  // Only the line-up page polls: every 15 s, paused while the tab is hidden. A failed request keeps what is on screen.
   const refresh = useCallback(async () => {
-    const [s, l] = await Promise.all([api<Settings>("/api/settings", { headers: adminKey ? { "x-admin-key": adminKey } : {} }), api<{ batches: BatchRow[] }>("/api/batches")]);
-    if (s.status === 200) setSettings(s.body);
+    if (view !== "lineup" || document.hidden) return;
+    const l = await api<{ batches: BatchRow[] }>("/api/batches", { headers: keyHeaders });
     if (l.status === 200) {
       setBatches(l.body.batches ?? []);
-      if (view === "lineup" && !batchId && l.body.batches?.[0]) setBatchId(l.body.batches[0].batch_id);
+      // Fall back to the newest batch only if none was chosen (the ?batch= in the URL wins, even if it arrives later).
+      const latest = l.body.batches?.[0]?.batch_id;
+      if (latest) setBatchId((cur) => cur ?? (new URLSearchParams(location.search).get("batch") || ls.get("glowleaf_batch") || latest));
     }
     if (batchId) {
-      const b = await api<Batch & { ok: boolean }>(`/api/batches/${batchId}`);
-      setBatch(b.status === 200 ? b.body : null);
+      const b = await api<Batch & { ok: boolean }>(`/api/batches/${batchId}`, { headers: keyHeaders });
+      if (b.status === 200) setBatch(b.body);
+      else if (b.status === 404) setBatch(null);
     }
-  }, [batchId, view, adminKey]);
+  }, [batchId, view, keyHeaders]);
 
-  useEffect(() => { refresh(); const t = setInterval(refresh, 5000); return () => clearInterval(t); }, [refresh]);
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, POLL_MS);
+    const onVis = () => { if (!document.hidden) refresh(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [refresh]);
 
   const choose = (id: string) => { setBatchId(id); setSelected(null); setFilter(null); ls.set("glowleaf_batch", id); history.replaceState(null, "", `?batch=${id}`); };
 
@@ -188,7 +211,7 @@ export default function Dashboard({ view, initial }: { view: "home" | "lineup"; 
             <div className="toolbar">
               <select value={batchId ?? ""} onChange={(e) => choose(e.target.value)} aria-label="Batch">
                 <option value="" disabled>Choose a batch…</option>
-                {batches.map((b) => <option key={b.batch_id} value={b.batch_id}>{new Date(b.uploaded_at).toLocaleString()} · {b.filename ?? "upload"} · {b.status}</option>)}
+                {batches.map((b) => <option key={b.batch_id} value={b.batch_id}>{dateTime(b.uploaded_at)} · {b.filename ?? b.batch_id.slice(0, 8)} · {b.status}</option>)}
               </select>
               {isAdmin && settings?.fast_forward_enabled && (
                 <button className="btn sm" onClick={() => fastForward(settings.reminder_after_min)} disabled={!batchId || batch?.status !== "ACTIVE"}>Fast-forward {settings.reminder_after_min} min ↗</button>
@@ -211,7 +234,7 @@ export default function Dashboard({ view, initial }: { view: "home" | "lineup"; 
           )}
 
           {!batch ? <p className="empty">No batch yet. <a href="/">Upload a roster</a> first.</p> : invs.length === 0 ? <p className="empty">No invitations in this batch.</p> : (
-            <InvTable key={batch.batch_id} invs={shown} batch={batch} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />
+            batch.redacted ? <PublicTable invs={shown} /> : <InvTable key={batch.batch_id} invs={shown} batch={batch} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />
           )}
         </section>}
 
@@ -224,7 +247,7 @@ export default function Dashboard({ view, initial }: { view: "home" | "lineup"; 
         {view === "lineup" && isAdmin && <section id="activity" className="band">
           <Reveal><h2 className="title">Activity</h2></Reveal>
           <Reveal i={1}><p className="sub">Admin only. Every decision and every email for this batch, newest first.</p></Reveal>
-          <Reveal i={2}><div className="feed">{!batch ? <p className="empty">No batch selected.</p> : <Timeline items={merge(batch.timeline, batch.emails)} />}</div></Reveal>
+          <Reveal i={2}><div className="feed">{!batch ? <p className="empty">No batch selected.</p> : <Timeline items={merge(batch.timeline ?? [], batch.emails ?? [])} />}</div></Reveal>
         </section>}
       </main>
 
@@ -260,6 +283,29 @@ const PAGE = 25;
 const amount = (i: Inv) => (i.status === "CONFIRMED" && i.fee !== null ? i.fee : i.offer ?? -1);
 
 /** Sortable, searchable, paginated table: stays readable with hundreds of rows. */
+/** Public view: the API sent only invite ID, status and confirmed fee, so that is all this shows. */
+function PublicTable({ invs }: { invs: Inv[] }) {
+  return (
+    <div className="inv">
+      <div className="inv-bar"><span className="muted">{invs.length} invitations · names, emails and email history are visible to the admin only</span></div>
+      <div className="inv-scroll">
+        <table className="inv-table">
+          <thead><tr><th><button disabled>Invite</button></th><th><button disabled>Status</button></th><th className="num"><button disabled>Confirmed fee</button></th></tr></thead>
+          <tbody>
+            {invs.map((i) => (
+              <tr key={i.invite_id} className="r">
+                <td className="mono">{i.invite_id}</td>
+                <td><span className={`badge b-${i.status}`}>{label(i.status)}</span></td>
+                <td className="num">{i.status === "CONFIRMED" && i.fee !== null ? <b>{rupees(i.fee)}</b> : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function InvTable({ invs, batch, selected, onSelect }: { invs: Inv[]; batch: Batch; selected: string | null; onSelect: (id: string) => void }) {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "row", dir: 1 });
@@ -375,7 +421,7 @@ function Timeline({ items }: { items: Item[] }) {
 }
 
 function Detail({ inv, batch }: { inv: Inv; batch: Batch }) {
-  const items = useMemo(() => merge(batch.timeline.filter((t) => t.invitation === inv.invite_id), batch.emails.filter((m) => m.invitation === inv.invite_id)).reverse(), [batch, inv.invite_id]);
+  const items = useMemo(() => merge((batch.timeline ?? []).filter((t) => t.invitation === inv.invite_id), (batch.emails ?? []).filter((m) => m.invitation === inv.invite_id)).reverse(), [batch, inv.invite_id]);
   return (
     <div className="detail">
       <h3>{inv.creator_name} · {inv.invite_id}</h3>

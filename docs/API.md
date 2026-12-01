@@ -6,6 +6,8 @@ All endpoints return JSON. No login is needed except where marked **secret** or 
 
 Unexpected server errors return `500 {"ok": false, "error": "..."}`. The app keeps running.
 
+All timestamps are ISO 8601 in **IST**, e.g. `2026-12-01T22:10:14+05:30`.
+
 ---
 
 ## `POST /api/upload`
@@ -24,7 +26,7 @@ curl -F "file=@roster.xlsx" https://<host>/api/upload
 curl -X POST -H "content-type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" --data-binary @roster.xlsx https://<host>/api/upload
 ```
 
-**200**, accepted. Offers have been sent:
+**200**, accepted. Offers are sent 4 at a time (typically a few seconds for 15 creators). Any offer not started within 40 s stays `QUEUED` and the next `/api/tick` sends it, so the request always finishes inside the 60 s function limit:
 ```json
 { "ok": true, "batch_id": "253eb6f4-…", "errors": [],
   "invitations": [{ "invite_id": "INV-001", "status": "OFFER_SENT" }] }
@@ -85,7 +87,14 @@ curl -X POST https://<host>/api/reply -H "x-admin-key: <ADMIN_KEY>" -H "content-
 
 ## `GET /api/batches/:id`
 
-Statuses, fees, every decision and every email for one batch.
+**Public (no key):** basic status only:
+```json
+{ "ok": true, "batch_id": "…", "status": "ACTIVE", "uploaded_at": "2026-12-01T22:10:14+05:30", "summary_sent_at": null,
+  "errors": [], "redacted": true,
+  "invitations": [{ "invite_id": "INV-001", "row": 2, "status": "CONFIRMED", "fee": 12000 }] }
+```
+
+**Admin (`x-admin-key` or `?key=`):** statuses, fees, creator and manager emails, every decision and every email body:
 
 ```json
 { "ok": true, "batch_id": "…", "status": "ACTIVE | BLOCKED | DONE", "filename": "roster.xlsx",
@@ -102,13 +111,13 @@ Statuses, fees, every decision and every email for one batch.
 
 ## `GET /api/batches`
 
-The 20 most recent batches: `{ "ok": true, "batches": [{ "batch_id", "status", "filename", "uploaded_at", "summary_sent_at" }] }`.
+The 20 most recent batches: `{ "ok": true, "batches": [{ "batch_id", "status", "uploaded_at", "summary_sent_at" }] }`. `filename` is included only with the admin key.
 
 ---
 
 ## `GET|POST /api/tick` (secret)
 
-Run this every minute from an external scheduler. It:
+Run this every minute from an external scheduler. It works inside a time budget (inbox up to 25 s, timers up to 50 s); anything left over is handled on the next run. It:
 1. polls the Gmail inbox over IMAP (messages from the last 2 days with `INV-` in the subject; our own mail is skipped; duplicates are skipped by Message-ID);
 2. sends reminders, sets NO_RESPONSE, and applies the 110-minute hard cap;
 3. sends any summary that is due.

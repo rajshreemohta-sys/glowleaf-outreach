@@ -68,7 +68,7 @@ export const outbound = pgTable("outbound_emails", {
   subject: text("subject").notNull(),
   body: text("body").notNull(),
   kind: text("kind").notNull(),
-  result: text("result").notNull(), // sent | dry | blocked | failed | capped
+  result: text("result").notNull(), // sent | dry | blocked | failed | capped | sending (reserved, in flight)
   detail: text("detail"),
 });
 

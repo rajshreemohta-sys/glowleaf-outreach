@@ -13,7 +13,7 @@ const g = globalThis as unknown as { __pool?: Pool; __db?: DB };
 export function db(): DB {
   if (!g.__db) {
     if (!process.env.DATABASE_URL) throw new Error("Missing env var DATABASE_URL");
-    g.__pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
+    g.__pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
     g.__db = drizzle(g.__pool, { schema });
   }
   return g.__db;

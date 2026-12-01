@@ -18,6 +18,13 @@ function getTransport() {
       host: "smtp.gmail.com",
       port: 465,
       secure: true,
+      // Reuse open connections: a fresh TLS + login per message cost ~3-4 s each.
+      pool: true,
+      maxConnections: 3,
+      maxMessages: 100,
+      connectionTimeout: 15_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 30_000,
       auth: { user: requireEnv("GMAIL_USER"), pass: requireEnv("GMAIL_APP_PASSWORD").replace(/\s+/g, "") },
     });
   }
