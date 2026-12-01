@@ -88,7 +88,7 @@ export default function Dashboard() {
     const onScroll = () => setScrolled(window.scrollY > 8);
     window.addEventListener("scroll", onScroll, { passive: true });
     const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && setActive(e.target.id)), { rootMargin: "-45% 0px -50% 0px" });
-    ["upload", "status", "activity", "simulate"].forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
+    ["upload", "status", "activity"].forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
     return () => { window.removeEventListener("scroll", onScroll); io.disconnect(); };
   }, []);
 
@@ -147,7 +147,7 @@ export default function Dashboard() {
 
       <nav className={`nav ${scrolled ? "scrolled" : ""}`}>
         <div className="links">
-          {["upload", "status", "activity", "simulate"].map((id) => <a key={id} href={`#${id}`} className={active === id ? "active" : ""}>{id[0].toUpperCase() + id.slice(1)}</a>)}
+          {["upload", "status", "activity"].map((id) => <a key={id} href={`#${id}`} className={active === id ? "active" : ""}>{id[0].toUpperCase() + id.slice(1)}</a>)}
         </div>
         <a href="#top" className="brand" aria-label="Glowleaf Outreach"><span className="word">Glowleaf</span><em>Outreach</em></a>
         <div className="right">{batch ? <>Batch <b>{batch.batch_id.slice(0, 8)}</b> · {batch.status}</> : "No batch selected"}</div>
@@ -212,11 +212,6 @@ export default function Dashboard() {
           <Reveal i={2}><div className="feed">{!batch ? <p className="empty">No batch selected.</p> : <Timeline items={merge(batch.timeline, batch.emails)} />}</div></Reveal>
         </section>
 
-        <section id="simulate">
-          <Reveal><h2 className="title">Play <em>the</em> creator</h2></Reveal>
-          <Reveal i={1}><p className="sub">Runs exactly the same pipeline as a real email reply. The sender must be the creator&rsquo;s email.</p></Reveal>
-          <Reveal i={2}><Simulate invs={invs} onDone={refresh} /></Reveal>
-        </section>
       </main>
 
       <footer><span className="word">Glowleaf</span> <em>Outreach</em></footer>
@@ -332,52 +327,5 @@ function Detail({ inv, batch }: { inv: Inv; batch: Batch }) {
       <p className="meta">{inv.creator_email} · {inv.deliverables} · post by {inv.post_deadline} · standard {rupees(inv.standard_fee)} · max {rupees(inv.max_fee)}{inv.opted_out ? " · opted out" : ""}</p>
       <Timeline items={items} />
     </div>
-  );
-}
-
-function Simulate({ invs, onDone }: { invs: Inv[]; onDone: () => void }) {
-  const [invite, setInvite] = useState("");
-  const [from, setFrom] = useState("");
-  const [body, setBody] = useState("");
-  const [res, setRes] = useState<{ text: string; err: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { if (!invite && invs[0]) { setInvite(invs[0].invite_id); setFrom(invs[0].creator_email); } }, [invs, invite]);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    const r = await api<Record<string, unknown>>("/api/reply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ invite_id: invite, from, body }) });
-    setBusy(false);
-    const b = r.body;
-    setRes(r.status === 200
-      ? { err: false, text: `Outcome: ${b.outcome}${b.status ? ` · status ${b.status}` : ""}${b.fee ? ` · fee ${b.fee}` : ""}${b.reason ? ` · ${b.reason}` : ""}${b.classification ? ` · read as ${(b.classification as { intent: string }).intent}` : ""}` }
-      : { err: true, text: `Error: ${b.error ?? r.status}${Array.isArray(b.issues) ? ` (${(b.issues as string[]).join("; ")})` : ""}` });
-    onDone();
-  }
-
-  return (
-    <form onSubmit={submit} className="two">
-      <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
-        <label className="field">Invitation
-          <select value={invite} onChange={(e) => { setInvite(e.target.value); const i = invs.find((x) => x.invite_id === e.target.value); if (i) setFrom(i.creator_email); }}>
-            {invs.length === 0 && <option value="">No batch selected</option>}
-            {invs.map((i) => <option key={i.invite_id} value={i.invite_id}>{i.invite_id} · {i.creator_name} · {label(i.status)}</option>)}
-          </select>
-        </label>
-        <label className="field">From<input type="text" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <div className="field">Quick replies
-          <div className="chips">
-            {["Yes, happy to do it!", "My fee would be 12k.", "I'd want 25,000 given my reach.", "Yes, but only with exclusivity.", "Please don't email me again.", "Hmm, maybe?"].map((s) => (
-              <button type="button" key={s} onClick={() => setBody(s)}>{s}</button>
-            ))}
-          </div>
-        </div>
-      </div>
-      <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
-        <label className="field">Reply text<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Type the creator's reply…" /></label>
-        <div><button className="btn" disabled={busy || !invite || !from || !body.trim()}>{busy ? "Reading reply…" : "Send reply ↗"}</button></div>
-        {res && <p className={`result ${res.err ? "err" : ""}`} key={res.text}>{res.text}</p>}
-      </div>
-    </form>
   );
 }
