@@ -8,3 +8,7 @@ next-env.d.ts
 .claude/
 .env*
 !.env.example
+
+# Local test evidence (contains real email addresses; repo is public)
+/tests/adversarial/
+/reports/

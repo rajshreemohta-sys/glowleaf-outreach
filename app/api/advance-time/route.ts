@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { authorized, handle, json } from "@/lib/http";
+import { adminAuthorized, handle, json } from "@/lib/http";
 import { advanceTime } from "@/lib/pipeline";
 import { advanceTimeEnabled } from "@/lib/config";
 
@@ -10,10 +10,10 @@ export const maxDuration = 60;
 const Body = z.object({ batch_id: z.string().uuid(), minutes: z.number().positive().max(24 * 60) });
 
 // Demo/test only: pretend time has passed for one batch, then run its timers.
-// Off unless ENABLE_ADVANCE_TIME=true, and always requires CRON_SECRET.
+// Off unless ENABLE_ADVANCE_TIME=true, and always requires ADMIN_KEY.
 export const POST = handle(async (req) => {
   if (!advanceTimeEnabled()) return json({ ok: false, error: "Not found" }, 404);
-  if (!authorized(req)) return json({ ok: false, error: "Unauthorized" }, 401);
+  if (!adminAuthorized(req)) return json({ ok: false, error: "Unauthorized" }, 401);
   let raw: unknown;
   try { raw = await req.json(); } catch { return json({ ok: false, error: "Body must be JSON: {batch_id, minutes}" }, 400); }
   const p = Body.safeParse(raw);

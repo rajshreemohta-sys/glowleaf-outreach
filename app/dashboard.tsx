@@ -9,7 +9,7 @@ type Inv = {
 type TL = { at: string; invitation: string | null; type: string; message: string; data: unknown };
 type Mail = { at: string; invitation: string | null; to: string; subject: string; body: string; kind: string; result: string; detail: string | null };
 type Batch = { batch_id: string; status: string; filename: string | null; uploaded_at: string; errors: RosterError[]; summary_sent_at: string | null; invitations: Inv[]; timeline: TL[]; emails: Mail[] };
-type Settings = { email_mode: "live" | "dry"; reminder_after_min: number; no_response_after_min: number; hard_cap_min: number; time_scale: number; fast_forward_enabled: boolean };
+type Settings = { email_mode: "live" | "dry"; reminder_after_min: number; no_response_after_min: number; hard_cap_min: number; time_scale: number; fast_forward_enabled: boolean; admin: boolean };
 type BatchRow = { batch_id: string; status: string; filename: string | null; uploaded_at: string };
 
 const STATUSES = ["OFFER_SENT", "AWAITING_CLARIFICATION", "COUNTER_SENT", "CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
@@ -68,11 +68,17 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    // Secret admin URL: /#admin=<CRON_SECRET>. The fragment never reaches the server or its logs;
-    // it is kept for this tab only and removed from the address bar straight away.
+    // Admin link: ?admin=<ADMIN_KEY> (or #admin=<ADMIN_KEY>, which never reaches the server's logs).
+    // The key is kept for this tab only and removed from the address bar straight away.
+    // The server decides whether it is valid (GET /api/settings returns admin: true only for the right key).
     const readAdmin = () => {
-      const m = location.hash.match(/^#admin=(.+)$/);
-      if (m) { try { sessionStorage.setItem("glowleaf_admin", decodeURIComponent(m[1])); } catch { /* storage unavailable */ } history.replaceState(null, "", location.pathname + location.search); }
+      const q = new URLSearchParams(location.search);
+      const key = location.hash.match(/^#admin=(.+)$/)?.[1] ?? q.get("admin");
+      if (key) {
+        try { sessionStorage.setItem("glowleaf_admin", decodeURIComponent(key)); } catch { /* storage unavailable */ }
+        q.delete("admin");
+        history.replaceState(null, "", location.pathname + (q.toString() ? `?${q}` : ""));
+      }
       try { setAdminKey(sessionStorage.getItem("glowleaf_admin") ?? ""); localStorage.removeItem("glowleaf_admin_key"); } catch { /* storage unavailable */ }
     };
     readAdmin();
@@ -89,7 +95,7 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    const [s, l] = await Promise.all([api<Settings>("/api/settings"), api<{ batches: BatchRow[] }>("/api/batches")]);
+    const [s, l] = await Promise.all([api<Settings>("/api/settings", { headers: adminKey ? { "x-admin-key": adminKey } : {} }), api<{ batches: BatchRow[] }>("/api/batches")]);
     if (s.status === 200) setSettings(s.body);
     if (l.status === 200) {
       setBatches(l.body.batches ?? []);
@@ -99,7 +105,7 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
       const b = await api<Batch & { ok: boolean }>(`/api/batches/${batchId}`);
       setBatch(b.status === 200 ? b.body : null);
     }
-  }, [batchId, view]);
+  }, [batchId, view, adminKey]);
 
   useEffect(() => { refresh(); const t = setInterval(refresh, 5000); return () => clearInterval(t); }, [refresh]);
 
@@ -116,7 +122,8 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
     if (r.body.ok && r.body.batch_id) location.href = `/lineup?batch=${r.body.batch_id}`;
   }
 
-  const authHeaders = (): HeadersInit => ({ "content-type": "application/json", ...(adminKey ? { authorization: `Bearer ${adminKey}` } : {}) });
+  const authHeaders = (): HeadersInit => ({ "content-type": "application/json", "x-admin-key": adminKey });
+  const isAdmin = !!adminKey && settings?.admin === true;
 
   async function fastForward(minutes: number) {
     if (!batchId) return;
@@ -148,7 +155,8 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
       <nav className={`nav ${scrolled ? "scrolled" : ""}`}>
         <div className="links">
           <a href="/" className={view === "home" ? "active" : ""}>Upload</a>
-          <a href={batchId ? `/lineup?batch=${batchId}` : "/lineup"} className={view === "lineup" ? "active" : ""}>Line-up</a>
+          <a href={batchId ? `/lineup?batch=${batchId}` : "/lineup"} className={view === "lineup" ? "active" : ""}>Status</a>
+          {isAdmin && <><a href={batchId ? `/lineup?batch=${batchId}#simulate` : "/lineup#simulate"}>Simulate</a><a href={batchId ? `/lineup?batch=${batchId}#activity` : "/lineup#activity"}>Activity</a></>}
         </div>
         <a href="/" className="brand" aria-label="Glowleaf Outreach"><span className="word">Glowleaf</span><em>Outreach</em></a>
         <div className="right">{batch ? <>Batch <b>{batch.batch_id.slice(0, 8)}</b> · {batch.status}</> : "No batch selected"}</div>
@@ -179,7 +187,7 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
                 <option value="" disabled>Choose a batch…</option>
                 {batches.map((b) => <option key={b.batch_id} value={b.batch_id}>{new Date(b.uploaded_at).toLocaleString()} · {b.filename ?? "upload"} · {b.status}</option>)}
               </select>
-              {adminKey && settings?.fast_forward_enabled && (
+              {isAdmin && settings?.fast_forward_enabled && (
                 <button className="btn sm" onClick={() => fastForward(settings.reminder_after_min)} disabled={!batchId || batch?.status !== "ACTIVE"}>Fast-forward {settings.reminder_after_min} min ↗</button>
               )}
             </div>
@@ -204,7 +212,17 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
           )}
         </section>}
 
+        {view === "lineup" && isAdmin && <section id="simulate">
+          <Reveal><h2 className="title">Simulate <em>a</em> reply</h2></Reveal>
+          <Reveal i={1}><p className="sub">Admin only. Runs exactly the same pipeline as a real email reply. The sender must be the creator&rsquo;s email.</p></Reveal>
+          <Reveal i={2}><Simulate invs={invs} onDone={refresh} /></Reveal>
+        </section>}
 
+        {view === "lineup" && isAdmin && <section id="activity" className="band">
+          <Reveal><h2 className="title">Activity</h2></Reveal>
+          <Reveal i={1}><p className="sub">Admin only. Every decision and every email for this batch, newest first.</p></Reveal>
+          <Reveal i={2}><div className="feed">{!batch ? <p className="empty">No batch selected.</p> : <Timeline items={merge(batch.timeline, batch.emails)} />}</div></Reveal>
+        </section>}
       </main>
 
       <footer><span className="word">Glowleaf</span> <em>Outreach</em></footer>
@@ -361,5 +379,52 @@ function Detail({ inv, batch }: { inv: Inv; batch: Batch }) {
       <p className="meta">{inv.creator_email} · {inv.deliverables} · post by {inv.post_deadline} · standard {rupees(inv.standard_fee)} · max {rupees(inv.max_fee)}{inv.opted_out ? " · opted out" : ""}</p>
       <Timeline items={items} />
     </div>
+  );
+}
+
+function Simulate({ invs, onDone }: { invs: Inv[]; onDone: () => void }) {
+  const [invite, setInvite] = useState("");
+  const [from, setFrom] = useState("");
+  const [body, setBody] = useState("");
+  const [res, setRes] = useState<{ text: string; err: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!invite && invs[0]) { setInvite(invs[0].invite_id); setFrom(invs[0].creator_email); } }, [invs, invite]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const r = await api<Record<string, unknown>>("/api/reply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ invite_id: invite, from, body }) });
+    setBusy(false);
+    const b = r.body;
+    setRes(r.status === 200
+      ? { err: false, text: `Outcome: ${b.outcome}${b.status ? ` · status ${b.status}` : ""}${b.fee ? ` · fee ${b.fee}` : ""}${b.reason ? ` · ${b.reason}` : ""}${b.classification ? ` · read as ${(b.classification as { intent: string }).intent}` : ""}` }
+      : { err: true, text: `Error: ${b.error ?? r.status}${Array.isArray(b.issues) ? ` (${(b.issues as string[]).join("; ")})` : ""}` });
+    onDone();
+  }
+
+  return (
+    <form onSubmit={submit} className="two">
+      <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
+        <label className="field">Invitation
+          <select value={invite} onChange={(e) => { setInvite(e.target.value); const i = invs.find((x) => x.invite_id === e.target.value); if (i) setFrom(i.creator_email); }}>
+            {invs.length === 0 && <option value="">No batch selected</option>}
+            {invs.map((i) => <option key={i.invite_id} value={i.invite_id}>{i.invite_id} · {i.creator_name} · {label(i.status)}</option>)}
+          </select>
+        </label>
+        <label className="field">From<input type="text" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <div className="field">Quick replies
+          <div className="chips">
+            {["Yes, happy to do it!", "My fee would be 12k.", "I'd want 25,000 given my reach.", "Yes, but only with exclusivity.", "Please don't email me again.", "Hmm, maybe?"].map((s) => (
+              <button type="button" key={s} onClick={() => setBody(s)}>{s}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
+        <label className="field">Reply text<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Type the creator's reply…" /></label>
+        <div><button className="btn" disabled={busy || !invite || !from || !body.trim()}>{busy ? "Reading reply…" : "Send reply ↗"}</button></div>
+        {res && <p className={`result ${res.err ? "err" : ""}`} key={res.text}>{res.text}</p>}
+      </div>
+    </form>
   );
 }

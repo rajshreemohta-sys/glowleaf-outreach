@@ -13,6 +13,15 @@ export function authorized(req: Request): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** ADMIN_KEY via the "x-admin-key" header or ?admin_key=. Unset ADMIN_KEY means nobody is admin. */
+export function adminAuthorized(req: Request): boolean {
+  const key = process.env.ADMIN_KEY;
+  if (!key) return false;
+  const given = req.headers.get("x-admin-key") ?? new URL(req.url).searchParams.get("admin_key") ?? "";
+  const a = Buffer.from(given), b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /** Every route goes through this: unexpected errors become JSON 500s, never a crash page. */
 export function handle(fn: (req: Request, ctx: any) => Promise<Response>) {
   return async (req: Request, ctx: any) => {
