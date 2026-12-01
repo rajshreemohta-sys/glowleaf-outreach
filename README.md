@@ -35,7 +35,9 @@ npm run fixtures  # regenerate tests/fixtures/*.xlsx
 
 ## Environment
 
-See [`.env.example`](.env.example). Email mode is set only by `EMAIL_MODE` (`live` or `dry`); in dry mode nothing is sent and every email is logged. There is no switch in the web app. `ENABLE_ADVANCE_TIME=true` turns on the demo fast-forward endpoint. Its button appears only when the dashboard is opened as `/#admin=<CRON_SECRET>`.
+See [`.env.example`](.env.example). Email mode is set only by `EMAIL_MODE` (`live` or `dry`); in dry mode nothing is sent and every email is logged. There is no switch in the web app. `ENABLE_ADVANCE_TIME=true` turns on the demo fast-forward endpoint.
+
+**Admin key.** `ADMIN_KEY` (a long random string) protects the demo tools: `POST /api/reply` (simulate a creator reply) and `POST /api/advance-time` (fast-forward) return 401 without it. Open the dashboard as `/lineup?key=<ADMIN_KEY>` to see the Simulate form, Fast-forward and the Activity feed; public visitors see none of them. Real creator replies arrive by email and are read by `/api/tick`, so they need no key.
 
 ## Scheduler
 

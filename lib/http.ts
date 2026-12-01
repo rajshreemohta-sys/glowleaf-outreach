@@ -13,11 +13,12 @@ export function authorized(req: Request): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** ADMIN_KEY via the "x-admin-key" header or ?admin_key=. Unset ADMIN_KEY means nobody is admin. */
+/** ADMIN_KEY via the "x-admin-key" header, ?key= or ?admin_key=. Unset ADMIN_KEY means nobody is admin. */
 export function adminAuthorized(req: Request): boolean {
   const key = process.env.ADMIN_KEY;
   if (!key) return false;
-  const given = req.headers.get("x-admin-key") ?? new URL(req.url).searchParams.get("admin_key") ?? "";
+  const q = new URL(req.url).searchParams;
+  const given = req.headers.get("x-admin-key") ?? q.get("key") ?? q.get("admin_key") ?? "";
   const a = Buffer.from(given), b = Buffer.from(key);
   return a.length === b.length && timingSafeEqual(a, b);
 }

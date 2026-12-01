@@ -71,15 +71,15 @@ export default function Dashboard({ view, initial }: { view: "home" | "lineup"; 
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    // Admin link: ?admin=<ADMIN_KEY> (or #admin=<ADMIN_KEY>, which never reaches the server's logs).
+    // Admin link: ?key=<ADMIN_KEY> (also ?admin= or #admin=; the # form never reaches the server's logs).
     // The key is kept for this tab only and removed from the address bar straight away.
     // The server decides whether it is valid (GET /api/settings returns admin: true only for the right key).
     const readAdmin = () => {
       const q = new URLSearchParams(location.search);
-      const key = location.hash.match(/^#admin=(.+)$/)?.[1] ?? q.get("admin");
+      const key = location.hash.match(/^#(?:admin|key)=(.+)$/)?.[1] ?? q.get("key") ?? q.get("admin");
       if (key) {
         try { sessionStorage.setItem("glowleaf_admin", decodeURIComponent(key)); } catch { /* storage unavailable */ }
-        q.delete("admin");
+        q.delete("key"); q.delete("admin");
         history.replaceState(null, "", location.pathname + (q.toString() ? `?${q}` : ""));
       }
       try { setAdminKey(sessionStorage.getItem("glowleaf_admin") ?? ""); localStorage.removeItem("glowleaf_admin_key"); } catch { /* storage unavailable */ }
@@ -218,7 +218,7 @@ export default function Dashboard({ view, initial }: { view: "home" | "lineup"; 
         {view === "lineup" && isAdmin && <section id="simulate">
           <Reveal><h2 className="title">Simulate <em>a</em> reply</h2></Reveal>
           <Reveal i={1}><p className="sub">Admin only. Runs exactly the same pipeline as a real email reply. The sender must be the creator&rsquo;s email.</p></Reveal>
-          <Reveal i={2}><Simulate invs={invs} onDone={refresh} /></Reveal>
+          <Reveal i={2}><Simulate invs={invs} adminKey={adminKey} onDone={refresh} /></Reveal>
         </section>}
 
         {view === "lineup" && isAdmin && <section id="activity" className="band">
@@ -385,7 +385,7 @@ function Detail({ inv, batch }: { inv: Inv; batch: Batch }) {
   );
 }
 
-function Simulate({ invs, onDone }: { invs: Inv[]; onDone: () => void }) {
+function Simulate({ invs, adminKey, onDone }: { invs: Inv[]; adminKey: string; onDone: () => void }) {
   const [invite, setInvite] = useState("");
   const [from, setFrom] = useState("");
   const [body, setBody] = useState("");
@@ -396,7 +396,7 @@ function Simulate({ invs, onDone }: { invs: Inv[]; onDone: () => void }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    const r = await api<Record<string, unknown>>("/api/reply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ invite_id: invite, from, body }) });
+    const r = await api<Record<string, unknown>>("/api/reply", { method: "POST", headers: { "content-type": "application/json", "x-admin-key": adminKey }, body: JSON.stringify({ invite_id: invite, from, body }) });
     setBusy(false);
     const b = r.body;
     setRes(r.status === 200

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { handle, json } from "@/lib/http";
+import { adminAuthorized, handle, json } from "@/lib/http";
 import { processReply } from "@/lib/pipeline";
 
 export const runtime = "nodejs";
@@ -15,7 +15,10 @@ const Body = z.object({
 });
 
 // Simulates a creator reply; runs the same pipeline as real inbound email.
+// Admin only (ADMIN_KEY). Real creator emails never come through here: /api/tick reads them over IMAP
+// and calls processReply directly, so this gate does not affect them.
 export const POST = handle(async (req) => {
+  if (!adminAuthorized(req)) return json({ ok: false, error: "Unauthorized: simulating replies needs the admin key (x-admin-key header or ?key=)." }, 401);
   let raw: unknown;
   try { raw = await req.json(); } catch { return json({ ok: false, error: "Body must be JSON: {invite_id, from, body}" }, 400); }
   const p = Body.safeParse(raw);

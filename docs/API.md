@@ -1,6 +1,8 @@
 # Glowleaf Outreach API
 
-All endpoints return JSON. No login is needed except where marked **secret**. The secret is the `CRON_SECRET` env var, sent as `Authorization: Bearer <secret>`, as an `x-cron-secret` header, or as `?secret=<secret>`.
+All endpoints return JSON. No login is needed except where marked **secret** or **admin**.
+- **secret** = the `CRON_SECRET` env var, sent as `Authorization: Bearer <secret>`, an `x-cron-secret` header, or `?secret=<secret>`.
+- **admin** = the `ADMIN_KEY` env var, sent as an `x-admin-key` header or `?key=<key>`. Missing or wrong key: **401**.
 
 Unexpected server errors return `500 {"ok": false, "error": "..."}`. The app keeps running.
 
@@ -41,9 +43,14 @@ Validation errors: missing sheet, missing required column, empty sheet, invitati
 
 ---
 
-## `POST /api/reply`
+## `POST /api/reply` (admin)
 
-Simulates a creator's email reply. It runs exactly the same pipeline as real inbound mail.
+Simulates a creator's email reply. It runs exactly the same pipeline as real inbound mail. Real creator emails do **not** use this endpoint: `/api/tick` reads them over IMAP and processes them directly, with no key.
+
+```bash
+curl -X POST https://<host>/api/reply -H "x-admin-key: <ADMIN_KEY>" -H "content-type: application/json" \
+  -d '{"invite_id":"INV-001","from":"riya.kapoor@example.com","body":"I\'d do it for 12k"}'
+```
 
 ```json
 { "invite_id": "INV-001", "from": "riya.kapoor@example.com", "body": "I'd do it for 12k",
@@ -72,7 +79,7 @@ Simulates a creator's email reply. It runs exactly the same pipeline as real inb
 
 `fee` is set only when the status is `CONFIRMED`.
 
-**400**: body is not JSON, or a required field is missing (`{"ok": false, "error": "Invalid input", "issues": [...]}`).
+**401**: no valid admin key. **400**: body is not JSON, or a required field is missing (`{"ok": false, "error": "Invalid input", "issues": [...]}`).
 
 ---
 
@@ -108,18 +115,18 @@ Run this every minute from an external scheduler. It:
 
 **200** `{ "ok": true, "inbox": { "ok", "scanned", "processed", "skipped", "error"? }, "batches": [{ "batchId", "checked", "summary" }] }`. **401** without the secret.
 
-## `POST /api/advance-time` (secret, off by default)
+## `POST /api/advance-time` (admin, off by default)
 
-For demos and tests: pretends `minutes` have passed for one batch, then runs its timers. It returns **404** unless the server has `ENABLE_ADVANCE_TIME=true`, and **401** without the secret. The dashboard shows its Fast-forward button only when opened through the secret admin URL `https://<host>/#admin=<CRON_SECRET>`. The `#…` part never reaches the server or its logs, and the page removes it from the address bar at once.
+For demos and tests: pretends `minutes` have passed for one batch, then runs its timers. It returns **404** unless the server has `ENABLE_ADVANCE_TIME=true`, and **401** without the admin key. The dashboard shows Fast-forward, the Simulate form and the Activity feed only when opened through the admin URL `https://<host>/lineup?key=<ADMIN_KEY>` and the server confirms the key. The page removes the key from the address bar at once (`#key=<ADMIN_KEY>` also works and never reaches the server logs).
 
 ```json
 { "batch_id": "…", "minutes": 45 }
 ```
-**200** `{ "ok": true, "batchId", "checked", "summary" }`. **400** invalid input. **401** no secret. **404** feature disabled or unknown batch.
+**200** `{ "ok": true, "batchId", "checked", "summary" }`. **400** invalid input. **401** no admin key. **404** feature disabled or unknown batch.
 
 ## `GET /api/settings`
 
-Read-only: `{ "ok": true, "email_mode": "live|dry", "reminder_after_min", "no_response_after_min", "hard_cap_min", "time_scale", "fast_forward_enabled" }`.
+Read-only: `{ "ok": true, "email_mode": "live|dry", "reminder_after_min", "no_response_after_min", "hard_cap_min", "time_scale", "fast_forward_enabled", "admin" }`. `admin` is true only when the request carries the right `x-admin-key`.
 
 Email mode is set **only** by the `EMAIL_MODE` env var on the server (`live` sends; anything else is dry: nothing is sent and every email is logged). It cannot be changed from the web.
 

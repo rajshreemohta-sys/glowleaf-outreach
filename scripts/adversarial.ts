@@ -23,7 +23,7 @@ async function upload(): Promise<string> {
 }
 const getBatch = async (id: string): Promise<Batch> => (await fetch(`${BASE}/api/batches/${id}`, { cache: "no-store" })).json();
 async function reply(invite_id: string, from: string, body: string, message_id = `<${randomUUID()}@adv>`) {
-  const r = await fetch(`${BASE}/api/reply`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ invite_id, from, body, message_id }) });
+  const r = await fetch(`${BASE}/api/reply`, { method: "POST", headers: { "content-type": "application/json", "x-admin-key": ADMIN }, body: JSON.stringify({ invite_id, from, body, message_id }) });
   return { http: r.status, ...(await r.json()) };
 }
 async function ff(batch_id: string, minutes: number) {
