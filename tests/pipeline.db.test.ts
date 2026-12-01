@@ -64,7 +64,8 @@ describe.skipIf(!TEST_DB)("pipeline (real Postgres)", () => {
   it("R1: upload sends one offer per invitation at exactly standard, prefixed [INV-xxx]", async () => {
     const r = await uploadRoster(four("r1"), "four.xlsx");
     expect(r).toMatchObject({ ok: true, errors: [] });
-    const e = await emails(r.batch_id!);
+    // Offers are sent in parallel, so check them in invite order rather than send order.
+    const e = (await emails(r.batch_id!)).sort((a, b) => a.subject.localeCompare(b.subject));
     expect(e).toHaveLength(4);
     expect(e.map((x) => [x.to, x.subject.slice(0, 10), x.kind, x.result])).toEqual([
       [mail("riya-r1"), "[INV-001] ", "offer", "dry"], [mail("arjun-r1"), "[INV-002] ", "offer", "dry"],
