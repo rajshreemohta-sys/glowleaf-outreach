@@ -55,8 +55,11 @@ function CountUp({ value }: { value: number }) {
   return <>{shown}</>;
 }
 
-export default function Dashboard({ view }: { view: "home" | "lineup" }) {
-  const [settings, setSettings] = useState<Settings | null>(null);
+export type ServerSettings = Omit<Settings, "admin"> & { admin: false };
+
+export default function Dashboard({ view, initial }: { view: "home" | "lineup"; initial: ServerSettings }) {
+  // Rendered on the server from the env, so the HTML shows the real email mode before any JavaScript runs.
+  const [settings, setSettings] = useState<Settings>(initial);
   const [batches, setBatches] = useState<BatchRow[]>([]);
   const [batchId, setBatchId] = useState<string | null>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
@@ -132,7 +135,7 @@ export default function Dashboard({ view }: { view: "home" | "lineup" }) {
     refresh();
   }
 
-  const mode = settings?.email_mode ?? "dry";
+  const mode = settings.email_mode;
   const invs = batch?.invitations ?? [];
   const counts = useMemo(() => Object.fromEntries(STATUSES.map((s) => [s, invs.filter((i) => i.status === s).length])), [invs]);
   const shown = filter ? invs.filter((i) => i.status === filter) : invs;
