@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type RosterError = { sheet: string; row: number | null; column: string | null; message: string };
 type Inv = {
@@ -16,7 +16,6 @@ const STATUSES = ["OFFER_SENT", "AWAITING_CLARIFICATION", "COUNTER_SENT", "CONFI
 const label = (s: string) => s.replace(/_/g, " ");
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 const time = (s: string) => new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).slice(0, 2).join("");
 const ls = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } } };
 
 async function api<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
@@ -128,7 +127,6 @@ export default function Dashboard() {
   const invs = batch?.invitations ?? [];
   const counts = useMemo(() => Object.fromEntries(STATUSES.map((s) => [s, invs.filter((i) => i.status === s).length])), [invs]);
   const shown = filter ? invs.filter((i) => i.status === filter) : invs;
-  const sel = invs.find((i) => i.invite_id === selected) ?? null;
 
   const ticker = [
     <>Email mode <span className="live">{mode.toUpperCase()}</span></>,
@@ -171,7 +169,7 @@ export default function Dashboard() {
 
         <section id="status">
           <Reveal><h2 className="title">The <em>creator</em> line-up</h2></Reveal>
-          <Reveal i={1}><p className="sub">One card per invitation. Tap a card for its full email and decision trail.</p></Reveal>
+          <Reveal i={1}><p className="sub">One row per invitation. Search, sort any column, or click a row for its full email and decision trail.</p></Reveal>
           <Reveal i={2}>
             <div className="toolbar">
               <select value={batchId ?? ""} onChange={(e) => choose(e.target.value)} aria-label="Batch">
@@ -199,11 +197,8 @@ export default function Dashboard() {
           )}
 
           {!batch ? <p className="empty">Upload a roster or choose a batch.</p> : invs.length === 0 ? <p className="empty">No invitations in this batch.</p> : (
-            <div className="grid">
-              {shown.map((i, k) => <Card key={i.invite_id} inv={i} index={k} selected={selected === i.invite_id} onClick={() => setSelected(selected === i.invite_id ? null : i.invite_id)} />)}
-            </div>
+            <InvTable key={batch.batch_id} invs={shown} batch={batch} selected={selected} onSelect={(id) => setSelected(selected === id ? null : id)} />
           )}
-          {sel && batch && <Detail key={sel.invite_id} inv={sel} batch={batch} />}
         </section>
 
         <section id="activity" className="band">
@@ -241,36 +236,77 @@ function Hero() {
   );
 }
 
-function Card({ inv, index, selected, onClick }: { inv: Inv; index: number; selected: boolean; onClick: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const prev = useRef(inv.status);
-  const [pop, setPop] = useState(0);
-  useEffect(() => { if (prev.current !== inv.status) { prev.current = inv.status; setPop((p) => p + 1); } }, [inv.status]);
-  function tilt(e: React.PointerEvent) {
-    const el = ref.current;
-    if (!el || e.pointerType !== "mouse") return;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty("--ry", `${((e.clientX - r.left) / r.width - 0.5) * 10}deg`);
-    el.style.setProperty("--rx", `${-((e.clientY - r.top) / r.height - 0.5) * 10}deg`);
-  }
-  const reset = () => { ref.current?.style.setProperty("--rx", "0deg"); ref.current?.style.setProperty("--ry", "0deg"); };
-  const confirmed = inv.status === "CONFIRMED" && inv.fee !== null;
-  return (
-    <Reveal i={index % 8}>
-      <button ref={ref} className={`card s-${inv.status} ${selected ? "sel" : ""}`} onClick={onClick} onPointerMove={tilt} onPointerLeave={reset} aria-expanded={selected}>
-        <div className="swatch"><span className="pill">♡ {inv.invite_id}</span><span className="initials">{initials(inv.creator_name)}</span></div>
-        <div className="strip pop" key={pop}>{label(inv.status)}</div>
-        <div className="body">
-          <span className="name">{inv.creator_name}</span>
-          <span className="camp">{inv.campaign} · {inv.deliverables}</span>
-          <span className="price">
-            {confirmed ? <>{inv.fee !== inv.standard_fee && <s>{rupees(inv.standard_fee)}</s>}{rupees(inv.fee!)}</>
-              : inv.offer !== null ? <>{rupees(inv.offer)}<small>offered</small></> : <span className="muted">—</span>}
-          </span>
-        </div>
-        <span className="cta">{selected ? "Hide trail" : "View trail"}</span>
+type SortKey = "row" | "invite_id" | "creator_name" | "status" | "standard_fee" | "max_fee" | "amount" | "post_deadline";
+const PAGE = 25;
+const amount = (i: Inv) => (i.status === "CONFIRMED" && i.fee !== null ? i.fee : i.offer ?? -1);
+
+/** Sortable, searchable, paginated table: stays readable with hundreds of rows. */
+function InvTable({ invs, batch, selected, onSelect }: { invs: Inv[]; batch: Batch; selected: string | null; onSelect: (id: string) => void }) {
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "row", dir: 1 });
+  const [page, setPage] = useState(0);
+  const rows = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    const order = new Map(invs.map((x, n) => [x.invite_id, n]));
+    const f = t ? invs.filter((i) => [i.invite_id, i.creator_name, i.creator_email, i.campaign, i.deliverables, label(i.status)].some((v) => v.toLowerCase().includes(t))) : invs;
+    const val = (i: Inv): string | number => sort.k === "row" ? order.get(i.invite_id)! : sort.k === "amount" ? amount(i) : i[sort.k];
+    return [...f].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
+  }, [invs, q, sort]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+  const p = Math.min(page, pages - 1);
+  const slice = rows.slice(p * PAGE, p * PAGE + PAGE);
+  const th = (k: SortKey, text: string, cls = "") => (
+    <th className={cls} aria-sort={sort.k === k ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+      <button onClick={() => { setSort(sort.k === k ? { k, dir: sort.dir === 1 ? -1 : 1 } : { k, dir: 1 }); setPage(0); }}>
+        {text}<span className="arrow">{sort.k === k ? (sort.dir === 1 ? "▲" : "▼") : "↕"}</span>
       </button>
-    </Reveal>
+    </th>
+  );
+  return (
+    <div className="inv">
+      <div className="inv-bar">
+        <input type="search" placeholder="Search name, email, invite ID, status…" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} aria-label="Search invitations" />
+        <span className="muted">{rows.length === invs.length ? `${invs.length} invitations` : `${rows.length} of ${invs.length}`}</span>
+      </div>
+      <div className="inv-scroll">
+        <table className="inv-table">
+          <thead><tr>
+            {th("invite_id", "Invite")}{th("creator_name", "Creator")}<th>Deliverables</th>{th("post_deadline", "Post by")}
+            {th("standard_fee", "Standard", "num")}{th("max_fee", "Max", "num")}{th("amount", "Offer / Fee", "num")}{th("status", "Status")}<th aria-label="Details" />
+          </tr></thead>
+          <tbody>
+            {slice.length === 0 && <tr><td colSpan={9} className="empty">No invitations match.</td></tr>}
+            {slice.map((i) => {
+              const open = selected === i.invite_id;
+              const confirmed = i.status === "CONFIRMED" && i.fee !== null;
+              return (
+                <Fragment key={i.invite_id}>
+                  <tr className={`r ${open ? "open" : ""}`} onClick={() => onSelect(i.invite_id)}>
+                    <td className="mono">{i.invite_id}</td>
+                    <td><b>{i.creator_name}</b><span className="sub-cell">{i.creator_email}</span></td>
+                    <td>{i.deliverables}<span className="sub-cell">{i.campaign}</span></td>
+                    <td className="nowrap">{i.post_deadline}</td>
+                    <td className="num">{rupees(i.standard_fee)}</td>
+                    <td className="num">{rupees(i.max_fee)}</td>
+                    <td className="num">{confirmed ? <b>{rupees(i.fee!)}</b> : i.offer !== null ? <>{rupees(i.offer)}<span className="sub-cell">offered</span></> : "—"}</td>
+                    <td><span className={`badge b-${i.status}`}>{label(i.status)}</span></td>
+                    <td><button className="trail" aria-expanded={open} onClick={(e) => { e.stopPropagation(); onSelect(i.invite_id); }}>{open ? "Hide" : "Trail"}</button></td>
+                  </tr>
+                  {open && <tr className="trail-row"><td colSpan={9}><Detail inv={i} batch={batch} /></td></tr>}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {pages > 1 && (
+        <div className="pager">
+          <button className="btn sm" disabled={p === 0} onClick={() => setPage(p - 1)}>← Prev</button>
+          <span>Page {p + 1} of {pages}</span>
+          <button className="btn sm" disabled={p >= pages - 1} onClick={() => setPage(p + 1)}>Next →</button>
+        </div>
+      )}
+    </div>
   );
 }
 
