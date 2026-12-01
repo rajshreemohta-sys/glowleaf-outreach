@@ -35,7 +35,7 @@ npm run fixtures  # regenerate tests/fixtures/*.xlsx
 
 ## Environment
 
-See [`.env.example`](.env.example). `EMAIL_MODE=dry` is a kill-switch: nothing is sent, and every email is logged instead.
+See [`.env.example`](.env.example). Email mode is set only by `EMAIL_MODE` (`live` or `dry`); in dry mode nothing is sent and every email is logged. There is no switch in the web app. `ENABLE_ADVANCE_TIME=true` turns on the demo fast-forward endpoint. Its button appears only when the dashboard is opened as `/#admin=<CRON_SECRET>`.
 
 ## Scheduler
 
@@ -43,4 +43,4 @@ Vercel Hobby cron can only run once a day, so `vercel.json` has just a daily bac
 
 ## Safety note
 
-The dashboard is public (no login, as the brief requires) and sends from a real Gmail account. Limits: 50 invitations per upload, a daily email cap (`DAILY_EMAIL_CAP`), switching to live mode needs the admin key, and `EMAIL_MODE=dry` stops all sending.
+The dashboard is public (no login, as the brief requires) and sends from a real Gmail account. Limits: 50 invitations per upload, a daily email cap (`DAILY_EMAIL_CAP`), email mode only changeable in the server env, and fast-forward off unless enabled and secret-protected.

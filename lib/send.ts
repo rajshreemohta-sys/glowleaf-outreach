@@ -12,11 +12,8 @@ export type SendResult = { result: "sent" | "dry" | "blocked" | "failed" | "capp
 let transport: typeof sendMail = sendMail;
 export const setTransportForTests = (t: typeof sendMail) => { transport = t; };
 
-export async function getEmailMode(tx: Tx): Promise<"live" | "dry"> {
-  if (envEmailMode() === "dry") return "dry";
-  const [row] = await tx.select().from(schema.settings).where(eq(schema.settings.key, "email_mode"));
-  return row?.value === "dry" ? "dry" : "live";
-}
+/** Controlled only by the EMAIL_MODE env var; there is no runtime switch. */
+export const getEmailMode = (): "live" | "dry" => envEmailMode();
 
 function istDayStart(now = new Date()): Date {
   const ist = new Date(now.getTime() + 5.5 * 3600_000);
@@ -63,7 +60,7 @@ export async function send(tx: Tx, msg: Outgoing, meta: SendMeta): Promise<SendR
     return { result: "capped", reason: "daily cap reached" };
   }
 
-  if ((await getEmailMode(tx)) === "dry") {
+  if (getEmailMode() === "dry") {
     await log("dry", null, g.subject);
     return { result: "dry" };
   }

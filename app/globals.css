@@ -58,7 +58,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .blob.c { width: 140px; height: 140px; right: 8%; bottom: 30%; --depth: 60px; } .blob.c span { background: var(--lilac); animation-delay: -6s; }
 @keyframes float { 0%, 100% { transform: translate(0, 0) scale(1); } 33% { transform: translate(14px, -18px) scale(1.05); } 66% { transform: translate(-12px, 10px) scale(0.97); } }
 .hero-inner { position: relative; max-width: 1180px; margin: 0 auto; }
-.eyebrow { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; background: var(--black); color: var(--lime); padding: 5px 10px; margin-bottom: 26px; }
 .hero h1 { font-weight: 800; font-size: clamp(44px, 7.4vw, 104px); line-height: 0.98; letter-spacing: -0.03em; margin: 0 0 26px; max-width: 12ch; }
 .hero h1 .w { display: inline-block; opacity: 0; transform: translateY(0.6em) rotate(2deg); animation: rise 0.9s var(--ease) forwards; animation-delay: calc(var(--i) * 90ms + 150ms); }
 .hero h1 em { font-style: italic; }
@@ -76,11 +75,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.ghost { background: transparent; }
 .btn.sm { padding: 8px 14px; font-size: 12px; letter-spacing: 0.1em; }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-
-/* ---------- Wavy mint ribbon with scrolling text */
-.ribbon-wave { display: block; width: 100%; height: auto; margin: -36px 0 -10px; position: relative; z-index: 2; pointer-events: auto; }
-.ribbon-wave text { font-family: var(--sans); font-weight: 600; font-size: 34px; fill: var(--white); letter-spacing: 0.01em; }
-.ribbon-wave .sq { fill: var(--lime); }
 
 /* ---------- Layout */
 main { max-width: 1240px; margin: 0 auto; padding: 0 28px 96px; }
@@ -118,12 +112,6 @@ select, input[type=text], input[type=password], textarea { max-width: 100%; min-
 select:focus, input:focus, textarea:focus { outline: none; box-shadow: 3px 3px 0 var(--lime), 3px 3px 0 1px var(--black); }
 textarea { width: 100%; min-height: 120px; resize: vertical; }
 .field { display: grid; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
-.switch { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--black); background: var(--white); }
-.switch .knob { position: absolute; top: 0; bottom: 0; width: 50%; background: var(--black); transition: transform 0.35s var(--ease); }
-.switch.dry .knob { transform: translateX(100%); }
-.switch button { position: relative; z-index: 1; border: 0; background: transparent; padding: 10px 18px; cursor: pointer; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; transition: color 0.35s; }
-.switch button.on { color: var(--lime); }
-.switch button:disabled { cursor: not-allowed; opacity: 0.45; }
 .notice { text-align: center; font-size: 14px; animation: pop-in 0.4s var(--ease); }
 
 /* ---------- Status filter chips with counts */
@@ -195,6 +183,7 @@ textarea { width: 100%; min-height: 120px; resize: vertical; }
 
 footer { border-top: 1px solid var(--black); padding: 28px; text-align: center; font-size: 13px; }
 footer .word { font-family: var(--display); font-weight: 900; font-size: 28px; text-transform: uppercase; }
+footer em { font-family: var(--accent); font-style: italic; font-weight: 600; }
 
 @media (max-width: 980px) {
   .nav { grid-template-columns: 1fr; justify-items: center; padding: 10px 16px; gap: 4px; }
@@ -216,7 +205,6 @@ footer .word { font-family: var(--display); font-weight: 900; font-size: 28px; t
   .band .feed { padding: 4px 14px; }
   table.errors { font-size: 13px; }
   table.errors th, table.errors td { padding: 6px; word-break: break-word; }
-  .ribbon-wave { margin-top: -22px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

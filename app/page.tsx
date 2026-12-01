@@ -9,7 +9,7 @@ type Inv = {
 type TL = { at: string; invitation: string | null; type: string; message: string; data: unknown };
 type Mail = { at: string; invitation: string | null; to: string; subject: string; body: string; kind: string; result: string; detail: string | null };
 type Batch = { batch_id: string; status: string; filename: string | null; uploaded_at: string; errors: RosterError[]; summary_sent_at: string | null; invitations: Inv[]; timeline: TL[]; emails: Mail[] };
-type Settings = { email_mode: "live" | "dry"; env_email_mode: "live" | "dry"; reminder_after_min: number; no_response_after_min: number; hard_cap_min: number; time_scale: number; daily_cap: number; sent_today: number };
+type Settings = { email_mode: "live" | "dry"; reminder_after_min: number; no_response_after_min: number; hard_cap_min: number; time_scale: number; fast_forward_enabled: boolean };
 type BatchRow = { batch_id: string; status: string; filename: string | null; uploaded_at: string };
 
 const STATUSES = ["OFFER_SENT", "AWAITING_CLARIFICATION", "COUNTER_SENT", "CONFIRMED", "DECLINED", "NO_RESPONSE", "ESCALATED"];
@@ -69,7 +69,19 @@ export default function Dashboard() {
   const [scrolled, setScrolled] = useState(false);
   const [active, setActive] = useState("");
 
-  useEffect(() => { setAdminKey(ls.get("glowleaf_admin_key") ?? ""); const q = new URLSearchParams(location.search).get("batch"); setBatchId(q ?? ls.get("glowleaf_batch")); }, []);
+  useEffect(() => {
+    // Secret admin URL: /#admin=<CRON_SECRET>. The fragment never reaches the server or its logs;
+    // it is kept for this tab only and removed from the address bar straight away.
+    const readAdmin = () => {
+      const m = location.hash.match(/^#admin=(.+)$/);
+      if (m) { try { sessionStorage.setItem("glowleaf_admin", decodeURIComponent(m[1])); } catch { /* storage unavailable */ } history.replaceState(null, "", location.pathname + location.search); }
+      try { setAdminKey(sessionStorage.getItem("glowleaf_admin") ?? ""); localStorage.removeItem("glowleaf_admin_key"); } catch { /* storage unavailable */ }
+    };
+    readAdmin();
+    window.addEventListener("hashchange", readAdmin);
+    const q = new URLSearchParams(location.search).get("batch"); setBatchId(q ?? ls.get("glowleaf_batch"));
+    return () => window.removeEventListener("hashchange", readAdmin);
+  }, []);
 
   // Header shadow on scroll + highlight the nav link of the section in view.
   useEffect(() => {
@@ -105,12 +117,6 @@ export default function Dashboard() {
 
   const authHeaders = (): HeadersInit => ({ "content-type": "application/json", ...(adminKey ? { authorization: `Bearer ${adminKey}` } : {}) });
 
-  async function setMode(mode: "live" | "dry") {
-    const r = await api<Settings & { error?: string }>("/api/settings", { method: "POST", headers: authHeaders(), body: JSON.stringify({ email_mode: mode }) });
-    if (r.status === 200) { setSettings(r.body); setNotice(`Email mode set to ${r.body.email_mode.toUpperCase()}.`); }
-    else setNotice(r.body.error ?? "Could not change mode.");
-  }
-
   async function fastForward(minutes: number) {
     if (!batchId) return;
     const r = await api<{ ok: boolean; error?: string }>("/api/advance-time", { method: "POST", headers: authHeaders(), body: JSON.stringify({ batch_id: batchId, minutes }) });
@@ -129,9 +135,6 @@ export default function Dashboard() {
     <>Reminder after <b>{settings?.reminder_after_min ?? 45} min</b></>,
     <>No-response after <b>{settings?.no_response_after_min ?? 45} min</b></>,
     <>Everything closes by <b>{settings?.hard_cap_min ?? 110} min</b></>,
-    <>Sent today <b>{settings?.sent_today ?? 0}/{settings?.daily_cap ?? 200}</b></>,
-    <>No deal above the approved max</>,
-    <>Every reply read, every rupee checked</>,
   ];
 
   return (
@@ -151,7 +154,6 @@ export default function Dashboard() {
       </nav>
 
       <Hero />
-      <WaveRibbon />
 
       <main>
         <section id="upload">
@@ -176,13 +178,9 @@ export default function Dashboard() {
                 <option value="" disabled>Choose a batch…</option>
                 {batches.map((b) => <option key={b.batch_id} value={b.batch_id}>{new Date(b.uploaded_at).toLocaleString()} · {b.filename ?? "upload"} · {b.status}</option>)}
               </select>
-              <div className={`switch ${mode}`} role="group" aria-label="Email mode">
-                <span className="knob" />
-                <button className={mode === "live" ? "on" : ""} onClick={() => setMode("live")} disabled={settings?.env_email_mode === "dry"} title={settings?.env_email_mode === "dry" ? "EMAIL_MODE=dry is set on the server (kill-switch)" : "Needs the admin key"}>Live</button>
-                <button className={mode === "dry" ? "on" : ""} onClick={() => setMode("dry")}>Dry</button>
-              </div>
-              <button className="btn sm" onClick={() => fastForward(settings?.reminder_after_min ?? 45)} disabled={!batchId || batch?.status !== "ACTIVE"}>Fast-forward {settings?.reminder_after_min ?? 45} min ↗</button>
-              <input type="password" placeholder="Admin key (live / fast-forward)" value={adminKey} onChange={(e) => { setAdminKey(e.target.value); ls.set("glowleaf_admin_key", e.target.value); }} aria-label="Admin key" />
+              {adminKey && settings?.fast_forward_enabled && (
+                <button className="btn sm" onClick={() => fastForward(settings.reminder_after_min)} disabled={!batchId || batch?.status !== "ACTIVE"}>Fast-forward {settings.reminder_after_min} min ↗</button>
+              )}
             </div>
           </Reveal>
           {notice && <p className="notice" key={notice}>{notice}</p>}
@@ -221,7 +219,7 @@ export default function Dashboard() {
         </section>
       </main>
 
-      <footer><span className="word">Glowleaf</span> · deals close in a day, never above the approved max.</footer>
+      <footer><span className="word">Glowleaf</span> <em>Outreach</em></footer>
     </>
   );
 }
@@ -240,50 +238,11 @@ function Hero() {
     <header className="hero" id="top" ref={ref} onPointerMove={move} onPointerLeave={() => { ref.current?.style.setProperty("--px", "0"); ref.current?.style.setProperty("--py", "0"); }}>
       <div className="blob a"><span /></div><div className="blob b"><span /></div><div className="blob c"><span /></div>
       <div className="hero-inner">
-        <span className="eyebrow">Creator outreach, on autopilot</span>
         <h1>{words.map(([w, cls], i) => <span key={i}>{i > 0 && " "}<span className={`w ${cls ?? ""}`} style={{ ["--i" as string]: i }}>{cls ? <em>{w}</em> : w}</span></span>)}</h1>
         <p>Upload the campaign roster. Every creator is emailed the standard fee, replies are read and negotiated within the approved maximum, anything unusual comes to you, and you get one summary when it&rsquo;s done.</p>
-        <div className="cta"><a className="btn" href="#upload">Upload roster ↗</a><a className="btn ghost" href="#simulate">Try a reply</a></div>
+        <div className="cta"><a className="btn" href="#upload">Upload roster ↗</a></div>
       </div>
     </header>
-  );
-}
-
-/** A curved mint ribbon whose text scrolls along the curve; scrolling the page speeds it up, hovering pauses it. */
-function WaveRibbon() {
-  const tp = useRef<SVGTextPathElement>(null);
-  const txt = useRef<SVGTextElement>(null);
-  const paused = useRef(false);
-  const phrase = ["every reply read", "no deal above max", "one summary", "nothing hidden", "escalate, never guess"];
-  const REPS = 4;
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let offset = 0, boost = 0, lastY = window.scrollY, raf = 0;
-    const onScroll = () => { boost = Math.min(14, boost + Math.abs(window.scrollY - lastY) * 0.08); lastY = window.scrollY; };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    const step = () => {
-      const unit = (txt.current?.getComputedTextLength() ?? 0) / REPS;
-      if (!paused.current && unit > 0) {
-        offset -= 0.9 + boost;
-        if (offset < -unit) offset += unit;
-        tp.current?.setAttribute("startOffset", String(offset));
-      }
-      boost *= 0.92;
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("scroll", onScroll); };
-  }, []);
-  const d = "M -60 110 C 220 10, 480 10, 720 90 S 1180 180, 1500 70";
-  return (
-    <svg className="ribbon-wave" viewBox="0 0 1440 190" preserveAspectRatio="none" aria-hidden onMouseEnter={() => (paused.current = true)} onMouseLeave={() => (paused.current = false)}>
-      <path id="wave" d={d} fill="none" stroke="var(--mint)" strokeWidth="74" strokeLinecap="butt" />
-      <text ref={txt} dy="12">
-        <textPath ref={tp} href="#wave" startOffset="0">
-          {Array.from({ length: REPS }).flatMap((_, r) => phrase.map((p, i) => <tspan key={`${r}-${i}`}>{p}<tspan className="sq">{"  ■  "}</tspan></tspan>))}
-        </textPath>
-      </text>
-    </svg>
   );
 }
 

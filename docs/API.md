@@ -108,21 +108,20 @@ Run this every minute from an external scheduler. It:
 
 **200** `{ "ok": true, "inbox": { "ok", "scanned", "processed", "skipped", "error"? }, "batches": [{ "batchId", "checked", "summary" }] }`. **401** without the secret.
 
-## `POST /api/advance-time` (secret)
+## `POST /api/advance-time` (secret, off by default)
 
-For demos and tests: pretends `minutes` have passed for one batch, then runs its timers.
+For demos and tests: pretends `minutes` have passed for one batch, then runs its timers. It returns **404** unless the server has `ENABLE_ADVANCE_TIME=true`, and **401** without the secret. The dashboard shows its Fast-forward button only when opened through the secret admin URL `https://<host>/#admin=<CRON_SECRET>`. The `#…` part never reaches the server or its logs, and the page removes it from the address bar at once.
 
 ```json
 { "batch_id": "…", "minutes": 45 }
 ```
-**200** `{ "ok": true, "batchId", "checked", "summary" }`. **400** invalid input. **401** no secret. **404** unknown batch.
+**200** `{ "ok": true, "batchId", "checked", "summary" }`. **400** invalid input. **401** no secret. **404** feature disabled or unknown batch.
 
-## `GET /api/settings`, `POST /api/settings`
+## `GET /api/settings`
 
-`GET` returns the email mode and timers:
-`{ "email_mode": "live|dry", "env_email_mode", "reminder_after_min", "no_response_after_min", "hard_cap_min", "time_scale", "daily_cap", "sent_today" }`.
+Read-only: `{ "ok": true, "email_mode": "live|dry", "reminder_after_min", "no_response_after_min", "hard_cap_min", "time_scale", "fast_forward_enabled" }`.
 
-`POST {"email_mode": "dry"}` is open to anyone, because switching to dry is always safe. `POST {"email_mode": "live"}` needs the **secret**. If the server env has `EMAIL_MODE=dry`, mail stays dry whatever is set here (kill-switch).
+Email mode is set **only** by the `EMAIL_MODE` env var on the server (`live` sends; anything else is dry: nothing is sent and every email is logged). It cannot be changed from the web.
 
 ---
 

@@ -17,7 +17,10 @@ export function timing(): Timing & { reminderMin: number; noResponseMin: number;
 
 export const dailyCap = () => num("DAILY_EMAIL_CAP", 200);
 
-/** The env value is the kill-switch: anything but "live" means dry, whatever the UI says. */
+/** Email mode comes only from EMAIL_MODE. Anything but "live" means dry (nothing is sent, everything is logged). */
 export const envEmailMode = (): "live" | "dry" => (process.env.EMAIL_MODE === "live" ? "live" : "dry");
+
+/** /api/advance-time only works when ENABLE_ADVANCE_TIME=true (and the request carries CRON_SECRET). */
+export const advanceTimeEnabled = () => process.env.ENABLE_ADVANCE_TIME === "true";
 
 export const fallbackManager = () => process.env.MANAGER_FALLBACK_EMAIL || null;

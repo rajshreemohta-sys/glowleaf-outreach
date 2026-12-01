@@ -6,7 +6,7 @@ import * as XLSX from "xlsx";
 const TEST_DB = process.env.TEST_DATABASE_URL;
 if (TEST_DB) process.env.DATABASE_URL = TEST_DB;
 
-import { db, schema } from "@/lib/db";
+import { db } from "@/lib/db";
 import { uploadRoster, getBatch } from "@/lib/pipeline";
 import { setTransportForTests, sentToday } from "@/lib/send";
 
@@ -18,15 +18,13 @@ function roster(n: number) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["invite_id", "creator_id", "campaign", "deliverables", "post_deadline", "manager_email"], ...Array.from({ length: n }, (_, i) => [`INV-R${i}`, `C${i}`, "Glow", "1 Reel", "2026-12-15", `m.${RUN}@example.com`])]), "Invitations");
   return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
 }
-const setMode = (v: string) => db().insert(schema.settings).values({ key: "email_mode", value: v }).onConflictDoUpdate({ target: schema.settings.key, set: { value: v } });
 
 describe.skipIf(!TEST_DB)("R18 abuse limits (real Postgres)", () => {
   beforeAll(() => { setTransportForTests(async (m) => { sends.push(m.to); return { messageId: `<${randomUUID()}@test>`, accepted: [m.to], rejected: [], response: "250 test" }; }); });
-  afterAll(async () => { await setMode("dry"); process.env.EMAIL_MODE = "dry"; delete process.env.DAILY_EMAIL_CAP; });
+  afterAll(() => { process.env.EMAIL_MODE = "dry"; delete process.env.DAILY_EMAIL_CAP; });
 
-  it("R18: EMAIL_MODE=dry is a kill-switch even when the dashboard says live", async () => {
+  it("R18: EMAIL_MODE=dry is a kill-switch: nothing reaches the transport", async () => {
     process.env.EMAIL_MODE = "dry";
-    await setMode("live");
     sends.length = 0;
     const r = await uploadRoster(roster(2), null);
     expect(sends).toEqual([]);
@@ -35,7 +33,6 @@ describe.skipIf(!TEST_DB)("R18 abuse limits (real Postgres)", () => {
 
   it("R18: the daily email cap stops sending and logs it, never silently", async () => {
     process.env.EMAIL_MODE = "live";
-    await setMode("live");
     sends.length = 0;
     process.env.DAILY_EMAIL_CAP = String((await sentToday(db())) + 1);
     const r = await uploadRoster(roster(2), null);
