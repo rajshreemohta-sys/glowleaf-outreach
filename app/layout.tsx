@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import { Libre_Baskerville, DM_Sans } from "next/font/google";
+import { Big_Shoulders, Fraunces, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-const serif = Libre_Baskerville({ subsets: ["latin"], weight: ["400", "700"], style: ["normal", "italic"], variable: "--font-serif", display: "swap" });
-const sans = DM_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+const display = Big_Shoulders({ subsets: ["latin"], weight: ["800", "900"], variable: "--font-display", display: "swap" });
+const accent = Fraunces({ subsets: ["latin"], style: ["italic"], weight: ["500", "600"], variable: "--font-accent", display: "swap" });
+const sans = Plus_Jakarta_Sans({ subsets: ["latin"], style: ["normal", "italic"], weight: ["400", "500", "600", "700", "800"], variable: "--font-sans", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Glowleaf Outreach",
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${serif.variable} ${sans.variable}`}>
+    <html lang="en" className={`${display.variable} ${accent.variable} ${sans.variable}`}>
       <body>{children}</body>
     </html>
   );
