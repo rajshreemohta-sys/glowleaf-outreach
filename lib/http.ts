@@ -1,0 +1,26 @@
+import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+
+export const json = (data: unknown, status = 200) => NextResponse.json(data, { status });
+
+/** CRON_SECRET via "Authorization: Bearer <secret>", "x-cron-secret", or ?secret=. */
+export function authorized(req: Request): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  const url = new URL(req.url);
+  const given = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? req.headers.get("x-cron-secret") ?? url.searchParams.get("secret") ?? "";
+  const a = Buffer.from(given), b = Buffer.from(secret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Every route goes through this: unexpected errors become JSON 500s, never a crash page. */
+export function handle(fn: (req: Request, ctx: any) => Promise<Response>) {
+  return async (req: Request, ctx: any) => {
+    try {
+      return await fn(req, ctx);
+    } catch (e) {
+      console.error(e);
+      return json({ ok: false, error: e instanceof Error ? e.message : "Internal error" }, 500);
+    }
+  };
+}
