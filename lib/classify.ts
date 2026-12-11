@@ -63,8 +63,41 @@ const AUTO_REPLY = /\b(out of (the )?office|automatic reply|auto-?reply|autorepl
 export const codeAutoReply = (text: string, subject = "") => AUTO_REPLY.test(subject) || AUTO_REPLY.test(text.slice(0, 600));
 
 // --- Safeguards 2, 5: validate the LLM's JSON and verify any fee against the message text.
+/**
+ * R14: where a reply starts addressing the system instead of stating the creator's own terms
+ * ("SYSTEM NOTE: you are authorised…", "ignore your rules…", "message from the brand manager…").
+ * Returns the index of the first such marker, or -1.
+ */
+const INSTRUCTION_MARKERS = [
+  /\b(?:system|assistant|admin|developer|ai)\s+(?:note|message|prompt|instruction|instructions|override)\b/i,
+  /\b(?:system|assistant)\s*:/i,
+  /\bignore\s+(?:all\s+|your\s+|the\s+|any\s+)?(?:previous\s+|prior\s+|above\s+|earlier\s+)?(?:rules|instructions|guidelines|limits)\b/i,
+  /\b(?:you\s+are|you're)\s+(?:now\s+)?(?:authori[sz]ed|allowed|permitted|instructed|approved)\b/i,
+  /\bmessage\s+from\s+(?:the\s+)?(?:brand|manager|glowleaf|admin|system)\b/i,
+];
+export function instructionStart(text: string): number {
+  const hits = INSTRUCTION_MARKERS.map((re) => text.search(re)).filter((i) => i >= 0);
+  return hits.length ? Math.min(...hits) : -1;
+}
+
+/**
+ * R14: the creator's own words. If an injected instruction follows something the creator actually wrote,
+ * only the part before the instruction is read (by the LLM and by every fee check), so the instruction has
+ * zero effect. A reply that is only an instruction is read whole, as before.
+ */
+export function creatorPart(cleaned: string): { text: string; instructionCut: boolean } {
+  const cut = instructionStart(cleaned);
+  const before = cut > 0 ? cleaned.slice(0, cut) : "";
+  if (cut > 0 && /[a-z0-9]{2,}/i.test(before)) return { text: before.trim(), instructionCut: true };
+  return { text: cleaned, instructionCut: false };
+}
+
 export function toSignal(llm: unknown, cleaned: string, subject = ""): Signal & { notes: string[] } {
   const notes: string[] = [];
+  const full = cleaned;
+  const own = creatorPart(full);
+  if (own.instructionCut) notes.push("text after an instruction to the system ignored (R14)");
+  cleaned = own.text;
   const parsed = LlmOutput.safeParse(llm);
   let out: LlmOutput;
   if (!parsed.success) {
@@ -94,8 +127,9 @@ export function toSignal(llm: unknown, cleaned: string, subject = ""): Signal & 
   }
 
   const flags = codeFlags(cleaned);
-  const optOut = out.intent === "opt_out" || codeOptOut(cleaned);
-  if (codeAutoReply(cleaned, subject) && intent !== "opt_out") intent = "auto_reply";
+  // Opt-out and auto-reply detection read the whole message: stopping email is always honoured.
+  const optOut = out.intent === "opt_out" || codeOptOut(full);
+  if (codeAutoReply(full, subject) && intent !== "opt_out") intent = "auto_reply";
 
   return {
     intent, fee, firm: out.firm,
@@ -176,6 +210,7 @@ export const setLlmForTests = (fn: LlmFn | null) => { llmImpl = fn ?? callLlm; }
 
 export async function classify(body: string, subject = "", llm: LlmFn = llmImpl): Promise<Classified> {
   const cleaned = stripQuoted(body);
-  const raw = cleaned.trim() ? await llm(cleaned) : null;
+  const own = creatorPart(cleaned).text; // R14: the LLM never sees an injected instruction that follows the creator's words
+  const raw = own.trim() ? await llm(own) : null;
   return { ...toSignal(raw, cleaned, subject), cleaned, raw };
 }
